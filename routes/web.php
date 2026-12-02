@@ -166,6 +166,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/items', [PlaidController::class, 'items']);
         Route::post('/sync-month', [PlaidImportController::class, 'syncAllMonths']);
         Route::post('/sync-last-month', [PlaidImportController::class, 'syncAllLastMonth']);
+        Route::post('/sync-two-months-ago', [PlaidImportController::class, 'syncAllTwoMonthsAgo']);
         Route::get('/pending-imports', [PlaidImportController::class, 'index']);
         Route::get('/pending-imports/{pendingImport}/ledger-candidates', [PlaidImportController::class, 'ledgerLinkCandidates']);
         Route::get('/pending-imports/{pendingImport}/linked-transactions', [PlaidImportController::class, 'linkedTransactions']);
@@ -189,6 +190,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/items/{plaidItem}/calibrate', [PlaidImportController::class, 'applyCalibration']);
         Route::post('/items/{plaidItem}/sync-month', [PlaidImportController::class, 'syncMonth']);
         Route::post('/items/{plaidItem}/sync-last-month', [PlaidImportController::class, 'syncLastMonth']);
+        Route::post('/items/{plaidItem}/sync-two-months-ago', [PlaidImportController::class, 'syncTwoMonthsAgo']);
         Route::post('/items/{plaidItem}/sync', [PlaidController::class, 'sync']);
         Route::delete('/items/{plaidItem}', [PlaidController::class, 'destroy']);
     });

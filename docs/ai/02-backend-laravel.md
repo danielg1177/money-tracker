@@ -241,8 +241,10 @@ All controllers extend `app/Http/Controllers/Controller.php` (uses `AuthorizesRe
 - `applyCalibration(ApplyPlaidCalibrationRequest, PlaidItem)` — `POST /plaid/items/{plaidItem}/calibrate`; `applyCalibrationResults`; JSON counts `{ confirmed_linked, imported_pending }`.
 - `syncAllMonths(Request)` — `POST /plaid/sync-month`; runs current-month sync for each auth user `PlaidItem`; aggregates `{ items_synced, pending_created, auto_created, failed_items }`; `502` when the user has linked items but every item failed.
 - `syncAllLastMonth(Request)` — `POST /plaid/sync-last-month`; same as `syncAllMonths` for the previous calendar month.
+- `syncAllTwoMonthsAgo(Request)` — `POST /plaid/sync-two-months-ago`; same as `syncAllMonths` for the calendar month two months before today.
 - `syncMonth(Request, PlaidItem)` — `POST /plaid/items/{plaidItem}/sync-month`; current month `fetchByDateRange` + `ingestPlaidRowsAsPending`; JSON `{ pending_created, auto_created }` or `502` on Plaid errors.
 - `syncLastMonth(Request, PlaidItem)` — `POST /plaid/items/{plaidItem}/sync-last-month`; previous calendar month; same behavior as `syncMonth`.
+- `syncTwoMonthsAgo(Request, PlaidItem)` — `POST /plaid/items/{plaidItem}/sync-two-months-ago`; calendar month two months before today; same behavior as `syncMonth`.
 
 ### PlaidWebhookController
 - `__invoke(Request)` — `POST /plaid/webhook` (CSRF-excluded); on `webhook_type=TRANSACTIONS`, loads `PlaidItem` by `item_id` and runs `PlaidTransactionSyncService::syncItem` to advance the sync cursor and process `added` / `modified` / `removed` into pending imports (and optional auto-ledger creates)

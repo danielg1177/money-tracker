@@ -1313,25 +1313,35 @@ class PlaidImportController extends Controller
 
     public function syncAllMonths(Request $request): JsonResponse
     {
-        return $this->syncAllItemsForCalendarMonth($request, lastMonth: false);
+        return $this->syncAllItemsForCalendarMonth($request, monthsAgo: 0);
     }
 
     public function syncAllLastMonth(Request $request): JsonResponse
     {
-        return $this->syncAllItemsForCalendarMonth($request, lastMonth: true);
+        return $this->syncAllItemsForCalendarMonth($request, monthsAgo: 1);
+    }
+
+    public function syncAllTwoMonthsAgo(Request $request): JsonResponse
+    {
+        return $this->syncAllItemsForCalendarMonth($request, monthsAgo: 2);
     }
 
     public function syncMonth(Request $request, PlaidItem $plaidItem): JsonResponse
     {
-        return $this->syncSingleItemForCalendarMonth($request, $plaidItem, lastMonth: false);
+        return $this->syncSingleItemForCalendarMonth($request, $plaidItem, monthsAgo: 0);
     }
 
     public function syncLastMonth(Request $request, PlaidItem $plaidItem): JsonResponse
     {
-        return $this->syncSingleItemForCalendarMonth($request, $plaidItem, lastMonth: true);
+        return $this->syncSingleItemForCalendarMonth($request, $plaidItem, monthsAgo: 1);
     }
 
-    private function syncAllItemsForCalendarMonth(Request $request, bool $lastMonth): JsonResponse
+    public function syncTwoMonthsAgo(Request $request, PlaidItem $plaidItem): JsonResponse
+    {
+        return $this->syncSingleItemForCalendarMonth($request, $plaidItem, monthsAgo: 2);
+    }
+
+    private function syncAllItemsForCalendarMonth(Request $request, int $monthsAgo): JsonResponse
     {
         $items = PlaidItem::query()
             ->where('user_id', $request->user()->id)
@@ -1345,7 +1355,7 @@ class PlaidImportController extends Controller
 
         foreach ($items as $plaidItem) {
             try {
-                $counts = $this->syncPlaidItemForCalendarMonth($plaidItem, $lastMonth);
+                $counts = $this->syncPlaidItemForCalendarMonth($plaidItem, $monthsAgo);
                 $pendingCreated += (int) ($counts['pending_created'] ?? 0);
                 $autoCreated += (int) ($counts['auto_created'] ?? 0);
                 $itemsSynced++;
@@ -1359,7 +1369,7 @@ class PlaidImportController extends Controller
             }
         }
 
-        $periodLabel = $lastMonth ? 'last month' : 'this month';
+        $periodLabel = $this->syncPeriodLabel($monthsAgo);
 
         if ($items->isNotEmpty() && $itemsSynced === 0) {
             return response()->json([
@@ -1379,14 +1389,14 @@ class PlaidImportController extends Controller
         ]);
     }
 
-    private function syncSingleItemForCalendarMonth(Request $request, PlaidItem $plaidItem, bool $lastMonth): JsonResponse
+    private function syncSingleItemForCalendarMonth(Request $request, PlaidItem $plaidItem, int $monthsAgo): JsonResponse
     {
         $this->assertPlaidItemOwned($request, $plaidItem);
 
-        $periodLabel = $lastMonth ? 'last month' : 'this month';
+        $periodLabel = $this->syncPeriodLabel($monthsAgo);
 
         try {
-            $counts = $this->syncPlaidItemForCalendarMonth($plaidItem, $lastMonth);
+            $counts = $this->syncPlaidItemForCalendarMonth($plaidItem, $monthsAgo);
         } catch (Throwable $e) {
             report($e);
 
@@ -1402,14 +1412,23 @@ class PlaidImportController extends Controller
     /**
      * @return array{pending_created: int, auto_created: int}
      */
-    private function syncPlaidItemForCalendarMonth(PlaidItem $plaidItem, bool $lastMonth): array
+    private function syncPlaidItemForCalendarMonth(PlaidItem $plaidItem, int $monthsAgo): array
     {
-        $anchor = $lastMonth ? Carbon::now()->subMonthNoOverflow() : Carbon::now();
+        $anchor = Carbon::now()->subMonthsNoOverflow($monthsAgo);
         $start = $anchor->copy()->startOfMonth()->toDateString();
         $end = $anchor->copy()->endOfMonth()->toDateString();
         $rows = $this->syncService->fetchByDateRange($plaidItem, $start, $end);
 
         return $this->syncService->ingestPlaidRowsAsPending($plaidItem, $rows);
+    }
+
+    private function syncPeriodLabel(int $monthsAgo): string
+    {
+        return match ($monthsAgo) {
+            0 => 'this month',
+            1 => 'last month',
+            default => 'two months ago',
+        };
     }
 
     private function assertPlaidItemOwned(Request $request, PlaidItem $plaidItem): void

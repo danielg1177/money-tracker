@@ -61,23 +61,24 @@
       with a recent iOS—often with Wallet permission for this site. It may not appear in desktop browsers or if Apple or Plaid has not enabled the integration for your region.
     </p>
 
-    <div v-if="items.length > 0" class="mb-4 flex flex-col gap-2">
-      <button
-        type="button"
-        class="w-full min-h-[48px] rounded-xl border border-gray-600 bg-gray-800 px-4 py-3.5 text-center text-base font-semibold text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+    <div
+      v-if="openSyncMenu !== null"
+      class="fixed inset-0 z-30"
+      @click="openSyncMenu = null"
+    />
+
+    <div v-if="items.length > 0" class="mb-4">
+      <SyncMonthSplitButton
+        label="Sync all banks this month"
+        busy-label="Syncing all banks…"
+        :busy="isSyncingAll"
         :disabled="syncBusy"
-        @click="syncAllThisMonth"
-      >
-        {{ syncingAllMonths ? 'Syncing all banks…' : 'Sync all banks this month' }}
-      </button>
-      <button
-        type="button"
-        class="w-full min-h-[48px] rounded-xl border border-gray-600 bg-gray-800/60 px-4 py-3.5 text-center text-base font-semibold text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-        :disabled="syncBusy"
-        @click="syncAllLastMonth"
-      >
-        {{ syncingAllLastMonths ? 'Syncing all banks…' : 'Sync all banks last month' }}
-      </button>
+        :open="openSyncMenu === 'all'"
+        :options="pastMonthOptions"
+        @sync="runSync({ scope: 'all', monthsAgo: 0 })"
+        @toggle="toggleSyncMenu('all')"
+        @select="runSync({ scope: 'all', monthsAgo: $event })"
+      />
     </div>
 
     <h2 class="text-lg font-semibold text-white mb-3">Connected banks</h2>
@@ -97,22 +98,18 @@
           </p>
         </div>
         <div class="flex flex-col gap-2">
-          <button
-            type="button"
-            class="min-h-[44px] rounded-lg bg-gray-700 px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
+          <SyncMonthSplitButton
+            label="Sync this month"
+            busy-label="Syncing…"
+            compact
+            :busy="isSyncingItem(item.id)"
             :disabled="syncBusy"
-            @click="syncThisMonth(item.id)"
-          >
-            {{ syncMonthId === item.id ? 'Syncing…' : 'Sync this month' }}
-          </button>
-          <button
-            type="button"
-            class="min-h-[44px] rounded-lg border border-gray-600 bg-gray-800 px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="syncBusy"
-            @click="syncLastMonth(item.id)"
-          >
-            {{ syncLastMonthId === item.id ? 'Syncing…' : 'Sync last month' }}
-          </button>
+            :open="openSyncMenu === item.id"
+            :options="pastMonthOptions"
+            @sync="runSync({ scope: 'item', id: item.id, monthsAgo: 0 })"
+            @toggle="toggleSyncMenu(item.id)"
+            @select="runSync({ scope: 'item', id: item.id, monthsAgo: $event })"
+          />
           <div class="flex flex-wrap gap-2">
             <button
               type="button"
@@ -160,9 +157,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useApi } from '../composables/useApi';
+import SyncMonthSplitButton from '../components/SyncMonthSplitButton.vue';
 
 const PLAID_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
@@ -172,18 +170,16 @@ const { get, post, del } = useApi();
 const loadingItems = ref(true);
 const items = ref([]);
 const connecting = ref(false);
-const syncMonthId = ref(null);
-const syncLastMonthId = ref(null);
-const syncingAllMonths = ref(false);
-const syncingAllLastMonths = ref(false);
+const syncing = ref(null);
+const openSyncMenu = ref(null);
 
-const syncBusy = computed(
-  () =>
-    syncingAllMonths.value ||
-    syncingAllLastMonths.value ||
-    syncMonthId.value !== null ||
-    syncLastMonthId.value !== null,
-);
+const syncBusy = computed(() => syncing.value !== null);
+const isSyncingAll = computed(() => syncing.value?.scope === 'all');
+
+const pastMonthOptions = computed(() => [
+  { monthsAgo: 1, title: 'Last month', detail: calendarMonthName(1) },
+  { monthsAgo: 2, title: 'Two months ago', detail: calendarMonthName(2) },
+]);
 const statusMessage = ref('');
 const pendingCount = ref(0);
 const linkedSuccessItem = ref(null);
@@ -200,6 +196,30 @@ function showToast(message, variant = 'success') {
     toast.value = { message: '', variant: 'success' };
     toastTimer = null;
   }, 4500);
+}
+
+function isSyncingItem(id) {
+  return syncing.value?.scope === 'item' && syncing.value.id === id;
+}
+
+function calendarMonthName(monthsAgo) {
+  const date = new Date();
+  date.setDate(1);
+  date.setMonth(date.getMonth() - monthsAgo);
+  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+function toggleSyncMenu(key) {
+  if (syncBusy.value) {
+    return;
+  }
+  openSyncMenu.value = openSyncMenu.value === key ? null : key;
+}
+
+function closeSyncMenuOnEscape(event) {
+  if (event.key === 'Escape') {
+    openSyncMenu.value = null;
+  }
 }
 
 function formatLinkedDate(iso) {
@@ -310,14 +330,43 @@ async function openPlaidLink() {
   }
 }
 
-function formatSyncMonthToast(res, { allBanks = false, lastMonth = false } = {}) {
+function periodCopy(monthsAgo) {
+  if (monthsAgo === 1) {
+    return { label: 'last month', title: 'Last month' };
+  }
+  if (monthsAgo === 2) {
+    return { label: 'two months ago', title: 'Two months ago' };
+  }
+  return { label: 'this month', title: 'This month' };
+}
+
+function syncPath(monthsAgo, itemId = null) {
+  if (itemId !== null) {
+    if (monthsAgo === 1) {
+      return `/plaid/items/${itemId}/sync-last-month`;
+    }
+    if (monthsAgo === 2) {
+      return `/plaid/items/${itemId}/sync-two-months-ago`;
+    }
+    return `/plaid/items/${itemId}/sync-month`;
+  }
+  if (monthsAgo === 1) {
+    return '/plaid/sync-last-month';
+  }
+  if (monthsAgo === 2) {
+    return '/plaid/sync-two-months-ago';
+  }
+  return '/plaid/sync-month';
+}
+
+function formatSyncMonthToast(res, { allBanks = false, monthsAgo = 0 } = {}) {
   const q = Number(res?.pending_created ?? 0);
   const a = Number(res?.auto_created ?? 0);
   const failed = Array.isArray(res?.failed_items) ? res.failed_items : [];
-  const periodLabel = lastMonth ? 'last month' : 'this month';
+  const { label: periodLabel, title: periodTitle } = periodCopy(monthsAgo);
   let msg = allBanks
     ? `All banks are up to date for ${periodLabel}.`
-    : `${lastMonth ? 'Last' : 'This'} month is up to date.`;
+    : `${periodTitle} is up to date.`;
   if (q > 0 || a > 0) {
     const parts = [];
     if (q > 0) {
@@ -339,67 +388,23 @@ function formatSyncMonthToast(res, { allBanks = false, lastMonth = false } = {})
   return { msg, variant: failed.length > 0 && q === 0 && a === 0 ? 'error' : 'success' };
 }
 
-async function syncThisMonth(id) {
+async function runSync({ scope, id = null, monthsAgo }) {
+  openSyncMenu.value = null;
   statusMessage.value = '';
-  syncMonthId.value = id;
+  syncing.value = { scope, id, monthsAgo };
   try {
-    const res = await post(`/plaid/items/${id}/sync-month`, {});
-    const { msg, variant } = formatSyncMonthToast(res);
+    const res = await post(syncPath(monthsAgo, scope === 'item' ? id : null), {});
+    const { msg, variant } = formatSyncMonthToast(res, {
+      allBanks: scope === 'all',
+      monthsAgo,
+    });
     showToast(msg, variant);
     await loadPendingCount();
   } catch (err) {
     console.error(err);
     showToast(err.response?.data?.message || 'Sync failed.', 'error');
   } finally {
-    syncMonthId.value = null;
-  }
-}
-
-async function syncAllThisMonth() {
-  statusMessage.value = '';
-  syncingAllMonths.value = true;
-  try {
-    const res = await post('/plaid/sync-month', {});
-    const { msg, variant } = formatSyncMonthToast(res, { allBanks: true });
-    showToast(msg, variant);
-    await loadPendingCount();
-  } catch (err) {
-    console.error(err);
-    showToast(err.response?.data?.message || 'Sync failed.', 'error');
-  } finally {
-    syncingAllMonths.value = false;
-  }
-}
-
-async function syncLastMonth(id) {
-  statusMessage.value = '';
-  syncLastMonthId.value = id;
-  try {
-    const res = await post(`/plaid/items/${id}/sync-last-month`, {});
-    const { msg, variant } = formatSyncMonthToast(res, { lastMonth: true });
-    showToast(msg, variant);
-    await loadPendingCount();
-  } catch (err) {
-    console.error(err);
-    showToast(err.response?.data?.message || 'Sync failed.', 'error');
-  } finally {
-    syncLastMonthId.value = null;
-  }
-}
-
-async function syncAllLastMonth() {
-  statusMessage.value = '';
-  syncingAllLastMonths.value = true;
-  try {
-    const res = await post('/plaid/sync-last-month', {});
-    const { msg, variant } = formatSyncMonthToast(res, { allBanks: true, lastMonth: true });
-    showToast(msg, variant);
-    await loadPendingCount();
-  } catch (err) {
-    console.error(err);
-    showToast(err.response?.data?.message || 'Sync failed.', 'error');
-  } finally {
-    syncingAllLastMonths.value = false;
+    syncing.value = null;
   }
 }
 
@@ -423,7 +428,12 @@ async function disconnect(id) {
 }
 
 onMounted(async () => {
+  document.addEventListener('keydown', closeSyncMenuOnEscape);
   await loadItems();
   await loadPendingCount();
+});
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', closeSyncMenuOnEscape);
 });
 </script>

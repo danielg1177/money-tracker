@@ -11,6 +11,11 @@ Format:
 
 ---
 
+## 2026-12-02 — Sync two months ago from a split button
+
+- Files touched: `app/Http/Controllers/PlaidImportController.php`, `routes/web.php`, `resources/js/pages/BankConnections.vue`, `resources/js/components/SyncMonthSplitButton.vue`, `tests/Feature/PlaidIntegrationTest.php`, `docs/ai/{02-backend-laravel,03-frontend-vue,06-feature-map,08-api-routes,10-ai-change-log}.md`
+- Behavioral impact: Bank connections keeps **Sync this month** (and **Sync all banks this month**) as the main button. A chevron on the right opens **Last month** and **Two months ago**, with the calendar month name under each. `POST /plaid/sync-two-months-ago` and `POST /plaid/items/{id}/sync-two-months-ago` pull that calendar month the same way as the existing month syncs.
+
 ## 2026-11-16 — Charity still runs when income covers necessities
 
 - Files touched: `app/Services/Closeout/FamilyPooledCloseoutEngine.php`, `resources/js/pages/MonthSummary.vue`, `tests/Feature/CloseoutShortfallCarryTest.php`, `docs/ai/{02-backend-laravel,03-frontend-vue,07-workflows,09-known-decisions,10-ai-change-log}.md`

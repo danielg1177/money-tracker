@@ -493,6 +493,97 @@ class PlaidIntegrationTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_sync_all_two_months_ago_uses_that_calendar_month(): void
+    {
+        Carbon::setTestNow('2026-05-15 12:00:00');
+
+        Http::fake([
+            'https://sandbox.plaid.com/transactions/get' => Http::response([
+                'transactions' => [
+                    [
+                        'transaction_id' => 'txn-two-months-1',
+                        'amount' => 8.25,
+                        'date' => '2026-03-04',
+                        'merchant_name' => 'March Merchant',
+                    ],
+                ],
+                'total_transactions' => 1,
+            ], 200),
+        ]);
+
+        $user = $this->familyUser();
+        PlaidItem::query()->create([
+            'user_id' => $user->id,
+            'item_id' => 'item-two-months',
+            'access_token' => 'access-two-months',
+        ]);
+
+        $this->actingAs($user)->postJson('/plaid/sync-two-months-ago')
+            ->assertOk()
+            ->assertJson([
+                'items_synced' => 1,
+                'pending_created' => 1,
+                'auto_created' => 0,
+                'failed_items' => [],
+            ]);
+
+        Http::assertSent(function (Request $request) {
+            if (! str_contains($request->url(), '/transactions/get')) {
+                return false;
+            }
+            $body = $request->data();
+
+            return ($body['start_date'] ?? null) === '2026-03-01'
+                && ($body['end_date'] ?? null) === '2026-03-31';
+        });
+
+        $this->assertDatabaseHas('plaid_pending_imports', [
+            'plaid_transaction_id' => 'txn-two-months-1',
+            'status' => 'pending',
+        ]);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_sync_two_months_ago_for_single_item(): void
+    {
+        Carbon::setTestNow('2026-05-15 12:00:00');
+
+        Http::fake([
+            'https://sandbox.plaid.com/transactions/get' => Http::response([
+                'transactions' => [
+                    [
+                        'transaction_id' => 'txn-item-two-months',
+                        'amount' => 3.25,
+                        'date' => '2026-03-18',
+                    ],
+                ],
+                'total_transactions' => 1,
+            ], 200),
+        ]);
+
+        $user = $this->familyUser();
+        $item = PlaidItem::query()->create([
+            'user_id' => $user->id,
+            'item_id' => 'item-single-two-months',
+            'access_token' => 'access-single-two-months',
+        ]);
+
+        $this->actingAs($user)->postJson("/plaid/items/{$item->id}/sync-two-months-ago")
+            ->assertOk()
+            ->assertJson([
+                'pending_created' => 1,
+                'auto_created' => 0,
+            ]);
+
+        $this->assertDatabaseHas('plaid_pending_imports', [
+            'plaid_transaction_id' => 'txn-item-two-months',
+            'status' => 'pending',
+        ]);
+
+        Carbon::setTestNow();
+    }
+
     public function test_ingest_skips_plaid_rows_that_are_still_pending(): void
     {
         $user = $this->familyUser();
