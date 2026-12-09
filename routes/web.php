@@ -164,6 +164,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/link-token', [PlaidController::class, 'linkToken']);
         Route::post('/exchange', [PlaidController::class, 'exchange']);
         Route::get('/items', [PlaidController::class, 'items']);
+        Route::put('/items/{plaidItem}', [PlaidController::class, 'update']);
         Route::post('/sync-month', [PlaidImportController::class, 'syncAllMonths']);
         Route::post('/sync-last-month', [PlaidImportController::class, 'syncAllLastMonth']);
         Route::post('/sync-two-months-ago', [PlaidImportController::class, 'syncAllTwoMonthsAgo']);

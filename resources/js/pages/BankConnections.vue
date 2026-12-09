@@ -31,7 +31,7 @@
       class="mb-4 rounded-xl border border-emerald-700/50 bg-emerald-950/30 px-4 py-3 space-y-3"
     >
       <p class="text-sm text-emerald-100">
-        <span class="font-semibold text-white">{{ linkedSuccessItem.institution_name || 'Bank' }}</span>
+        <span class="font-semibold text-white">{{ connectionLabel(linkedSuccessItem) }}</span>
         is connected. Match past activity so new imports stay accurate.
       </p>
       <button
@@ -89,13 +89,66 @@
         :key="item.id"
         class="flex flex-col gap-3 rounded-xl border border-gray-700 bg-gray-800/80 p-4"
       >
-        <div class="min-w-0">
-          <p class="truncate font-medium text-white">
-            {{ item.institution_name || 'Bank' }}
+        <form
+          v-if="renamingId === item.id"
+          class="space-y-2"
+          @submit.prevent="saveCustomName(item)"
+        >
+          <label :for="`bank-name-${item.id}`" class="block text-xs font-medium text-gray-400">
+            Custom name
+          </label>
+          <input
+            :id="`bank-name-${item.id}`"
+            v-model="renameDraft"
+            type="text"
+            maxlength="60"
+            autocomplete="off"
+            enterkeyhint="done"
+            class="w-full min-h-[44px] rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-base text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            :placeholder="item.institution_name || 'Bank name'"
+          />
+          <p class="text-xs leading-relaxed text-gray-500">
+            This is the name on your transactions and in this list. Leave it blank to use
+            {{ item.institution_name || 'the bank name' }}.
           </p>
-          <p class="truncate text-xs text-gray-500">
-            Linked {{ formatLinkedDate(item.created_at) }}
-          </p>
+          <p v-if="renameError" class="text-xs text-red-300">{{ renameError }}</p>
+          <div class="flex gap-2">
+            <button
+              type="submit"
+              class="min-h-[44px] flex-1 rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="renameSaving"
+            >
+              {{ renameSaving ? 'Saving…' : 'Save' }}
+            </button>
+            <button
+              type="button"
+              class="min-h-[44px] flex-1 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="renameSaving"
+              @click="cancelRename"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+        <div v-else class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="truncate font-medium text-white">
+              {{ connectionLabel(item) }}
+            </p>
+            <p v-if="connectionInstitution(item)" class="truncate text-xs text-gray-400">
+              {{ connectionInstitution(item) }}
+            </p>
+            <p class="truncate text-xs text-gray-500">
+              Linked {{ formatLinkedDate(item.created_at) }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 min-h-[44px] rounded-lg px-3 text-sm font-medium text-blue-300 transition-colors hover:bg-gray-700"
+            @click="startRename(item)"
+          >
+            {{ item.custom_name ? 'Rename' : 'Add name' }}
+          </button>
         </div>
         <div class="flex flex-col gap-2">
           <SyncMonthSplitButton
@@ -157,15 +210,16 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useApi } from '../composables/useApi';
 import SyncMonthSplitButton from '../components/SyncMonthSplitButton.vue';
+import { plaidItemInstitutionSubtitle, plaidItemLabel } from '../support/plaidItemLabel.js';
 
 const PLAID_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
 const router = useRouter();
-const { get, post, del } = useApi();
+const { get, post, put, del } = useApi();
 
 const loadingItems = ref(true);
 const items = ref([]);
@@ -183,6 +237,10 @@ const pastMonthOptions = computed(() => [
 const statusMessage = ref('');
 const pendingCount = ref(0);
 const linkedSuccessItem = ref(null);
+const renamingId = ref(null);
+const renameDraft = ref('');
+const renameSaving = ref(false);
+const renameError = ref('');
 const toast = ref({ message: '', variant: 'success' });
 
 let toastTimer = null;
@@ -237,8 +295,69 @@ function formatLinkedDate(iso) {
   }
 }
 
+function connectionLabel(item) {
+  return plaidItemLabel(item, 'Bank');
+}
+
+function connectionInstitution(item) {
+  return plaidItemInstitutionSubtitle(item);
+}
+
 function goCalibrate(itemId) {
   router.push(`/plaid/calibrate/${itemId}`);
+}
+
+async function startRename(item) {
+  if (renameSaving.value) {
+    return;
+  }
+  renamingId.value = item.id;
+  renameDraft.value = item.custom_name || '';
+  renameError.value = '';
+  await nextTick();
+  document.getElementById(`bank-name-${item.id}`)?.focus();
+}
+
+function cancelRename() {
+  if (renameSaving.value) {
+    return;
+  }
+  renamingId.value = null;
+  renameDraft.value = '';
+  renameError.value = '';
+}
+
+async function saveCustomName(item) {
+  renameSaving.value = true;
+  renameError.value = '';
+  try {
+    const res = await put(`/plaid/items/${item.id}`, {
+      custom_name: renameDraft.value,
+    });
+    const updated = res?.item;
+    if (updated) {
+      const index = items.value.findIndex((row) => row.id === updated.id);
+      if (index !== -1) {
+        items.value[index] = updated;
+      }
+      if (linkedSuccessItem.value?.id === updated.id) {
+        linkedSuccessItem.value = { ...linkedSuccessItem.value, ...updated };
+      }
+    } else {
+      await loadItems();
+    }
+    renamingId.value = null;
+    renameDraft.value = '';
+    showToast(updated?.custom_name ? 'Bank name saved.' : 'Using the bank’s name.', 'success');
+  } catch (err) {
+    console.error(err);
+    const fieldError = err.response?.data?.errors?.custom_name;
+    renameError.value = Array.isArray(fieldError)
+      ? fieldError[0]
+      : err.response?.data?.message || 'Could not save that name.';
+  } finally {
+    renameSaving.value = false;
+  }
 }
 
 function loadPlaidScript() {
@@ -380,7 +499,7 @@ function formatSyncMonthToast(res, { allBanks = false, monthsAgo = 0 } = {}) {
   }
   if (failed.length > 0) {
     const names = failed
-      .map((row) => row.institution_name || 'Bank')
+      .map((row) => row.display_name || row.institution_name || 'Bank')
       .filter(Boolean)
       .join(', ');
     msg = `${msg} ${failed.length} bank${failed.length === 1 ? '' : 's'} failed${names ? ` (${names})` : ''}.`;

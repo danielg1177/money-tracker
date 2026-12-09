@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ExchangePlaidTokenRequest;
+use App\Http\Requests\UpdatePlaidItemRequest;
 use App\Models\PlaidItem;
 use App\Services\PlaidClient;
 use App\Services\PlaidTransactionSyncService;
@@ -119,11 +120,27 @@ class PlaidController extends Controller
                 'item_id',
                 'institution_id',
                 'institution_name',
+                'custom_name',
                 'created_at',
                 'updated_at',
             ]);
 
         return response()->json($rows);
+    }
+
+    public function update(UpdatePlaidItemRequest $request, PlaidItem $plaidItem): JsonResponse
+    {
+        if ($plaidItem->user_id !== $request->user()->id) {
+            abort(403);
+        }
+
+        $plaidItem->update([
+            'custom_name' => $request->validated('custom_name'),
+        ]);
+
+        return response()->json([
+            'item' => $this->serializePlaidItem($plaidItem->fresh()),
+        ]);
     }
 
     public function sync(Request $request, PlaidItem $plaidItem, PlaidTransactionSyncService $syncService): JsonResponse
@@ -177,6 +194,8 @@ class PlaidController extends Controller
             'item_id' => $item->item_id,
             'institution_id' => $item->institution_id,
             'institution_name' => $item->institution_name,
+            'custom_name' => $item->custom_name,
+            'display_name' => $item->displayLabel(),
             'created_at' => $item->created_at,
             'updated_at' => $item->updated_at,
         ];

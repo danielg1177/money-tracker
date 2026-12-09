@@ -50,7 +50,8 @@
 - Relations: `belongsTo(Transaction, 'repayment_transaction_id')` as `repaymentTransaction`, `belongsTo(Transaction, 'repaid_transaction_id')` as `repaidTransaction`, `belongsTo(Transaction, 'mirror_transaction_id')` as `mirrorTransaction`, `belongsTo(User, 'repaid_user_id')` as `repaidUser`
 
 ### PlaidItem (`app/Models/PlaidItem.php`)
-- Fields: `user_id`, `item_id` (Plaid), `access_token` (encrypted at rest), `institution_id`, `institution_name`, `transactions_cursor` (for `/transactions/sync`)
+- Fields: `user_id`, `item_id` (Plaid), `access_token` (encrypted at rest), `institution_id`, `institution_name`, `custom_name` (optional user label, max 60), `transactions_cursor` (for `/transactions/sync`)
+- `displayLabel()` / appended `display_name` — trimmed `custom_name` when set, otherwise trimmed `institution_name`. JSON for items, nested `plaid_item` relations, and sync `failed_items` includes this label.
 - Relations: `belongsTo(User)`, `hasMany(PlaidPendingImport)` as `pendingImports`; custom `resolveRouteBinding` restricts `{plaidItem}` routes to the authenticated owner
 
 ### PlaidPendingImport (`app/Models/PlaidPendingImport.php`)
@@ -215,7 +216,8 @@ All controllers extend `app/Http/Controllers/Controller.php` (uses `AuthorizesRe
 ### PlaidController
 - `linkToken(Request)` — `GET /plaid/link-token`; calls Plaid `/link/token/create` with `products` `['transactions']`, `country_codes` `['US']`, `transactions.days_requested` from config, and **`financekit_supported: true`** when `config('plaid.financekit_supported')` is true (env `PLAID_FINANCEKIT_SUPPORTED`, default true) so Link can offer FinanceKit / Apple Card where supported; returns `{link_token}`; `503` when credentials missing
 - `exchange(ExchangePlaidTokenRequest)` — `POST /plaid/exchange`; exchanges `public_token`, persists `PlaidItem` with encrypted access token, hydrates institution metadata, runs initial `PlaidTransactionSyncService::syncItem` (returns JSON `pull` including raw Plaid rows; creates `plaid_pending_imports` for new `added` transactions and may auto-create ledger rows when `PlaidMerchantRule` qualifies)
-- `items(Request)` — lists auth user’s linked items (no secrets)
+- `items(Request)` — lists auth user’s linked items (no secrets), including `custom_name` and `display_name`
+- `update(UpdatePlaidItemRequest, PlaidItem)` — `PUT /plaid/items/{plaidItem}`; sets or clears `custom_name` (blank becomes null). Returns `{ item }` with `display_name`. Route binding scopes `{plaidItem}` to the owner
 - `sync(Request, PlaidItem)` — `POST /plaid/items/{plaidItem}/sync`; same as exchange pull; route binding scopes `{plaidItem}` to the owner
 - `destroy(Request, PlaidItem)` — calls Plaid `/item/remove`, deletes local row
 

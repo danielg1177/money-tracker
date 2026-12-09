@@ -324,7 +324,8 @@ Unique: (`family_id`, `user_id`, `year`, `month`).
 | `item_id` | varchar | Plaid item identifier |
 | `access_token` | varchar | Encrypted at rest |
 | `institution_id` | varchar nullable | |
-| `institution_name` | varchar nullable | Human-readable bank name (e.g. "Chase") |
+| `institution_name` | varchar nullable | Human-readable bank name from Plaid (e.g. "Chase") |
+| `custom_name` | varchar(60) nullable | Optional name the user chose. Lists and bank pills show this when set, otherwise `institution_name` |
 | `transactions_cursor` | varchar nullable | Plaid `/transactions/sync` cursor |
 | `timestamps` | | |
 

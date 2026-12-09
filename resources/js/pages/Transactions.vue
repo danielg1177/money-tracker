@@ -487,13 +487,13 @@
                 <p v-if="transaction.description" class="hidden sm:block text-gray-400 text-xs truncate">
                   {{ transaction.description }}
                 </p>
-                <div v-if="transaction.import_source === 'plaid' && transaction.plaid_pending_import?.plaid_item?.institution_name" class="mt-1 flex flex-wrap items-center gap-1.5">
+                <div v-if="transaction.import_source === 'plaid' && bankPillLabel(transaction)" class="mt-1 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    class="inline-flex items-center rounded-full border border-blue-800/40 bg-blue-950/30 px-2 py-0.5 text-xs text-blue-300 hover:bg-blue-900/50 hover:border-blue-700/60 transition-colors cursor-pointer"
+                    class="inline-flex max-w-full items-center rounded-full border border-blue-800/40 bg-blue-950/30 px-2 py-0.5 text-xs text-blue-300 hover:bg-blue-900/50 hover:border-blue-700/60 transition-colors cursor-pointer"
                     @click.stop="openBankPillModal(transaction)"
                   >
-                    🏦 {{ transaction.plaid_pending_import.plaid_item.institution_name }}
+                    <span class="truncate">🏦 {{ bankPillLabel(transaction) }}</span>
                   </button>
                 </div>
                 <div
@@ -959,7 +959,13 @@
           <div class="min-h-0 overflow-y-auto p-4 space-y-4">
             <div class="rounded-lg border border-gray-700 bg-gray-800/80 p-3 space-y-1.5">
               <p class="text-sm font-semibold text-white">
-                🏦 {{ bankPillModal.transaction.plaid_pending_import?.plaid_item?.institution_name }}
+                🏦 {{ bankPillLabel(bankPillModal.transaction) }}
+              </p>
+              <p
+                v-if="bankPillInstitution(bankPillModal.transaction)"
+                class="text-xs text-gray-400"
+              >
+                {{ bankPillInstitution(bankPillModal.transaction) }}
               </p>
               <div class="flex justify-between text-sm">
                 <span class="text-gray-400">Import date</span>
@@ -1052,6 +1058,7 @@ import { useApi } from '../composables/useApi';
 import TransactionForm from '../components/TransactionForm.vue';
 import DebtPaymentBenefitForm from '../components/DebtPaymentBenefitForm.vue';
 import { debtPaymentCategoryLine } from '../support/debtPaymentLabel.js';
+import { plaidItemInstitutionSubtitle, plaidItemLabel } from '../support/plaidItemLabel.js';
 import { closeoutFundName, isCloseoutFundMovement } from '../support/closeoutFundMovement.js';
 import { closeoutFundTypeBarStyle, transactionTypeBarStyle } from '../support/transactionTypeBar.js';
 import { useSelectedMonth } from '../composables/useSelectedMonth';
@@ -1817,6 +1824,14 @@ function getSiblingTransactions(transaction) {
   return transactions.value.filter(
     (t) => t.plaid_pending_import?.id === importId || t.plaid_pending_import_id === importId,
   );
+}
+
+function bankPillLabel(transaction) {
+  return plaidItemLabel(transaction?.plaid_pending_import?.plaid_item);
+}
+
+function bankPillInstitution(transaction) {
+  return plaidItemInstitutionSubtitle(transaction?.plaid_pending_import?.plaid_item);
 }
 
 function openBankPillModal(transaction) {

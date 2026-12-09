@@ -1364,6 +1364,7 @@ class PlaidImportController extends Controller
                 $failedItems[] = [
                     'id' => $plaidItem->id,
                     'institution_name' => $plaidItem->institution_name,
+                    'display_name' => $plaidItem->displayLabel(),
                     'message' => $e->getMessage(),
                 ];
             }

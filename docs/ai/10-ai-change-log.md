@@ -11,6 +11,11 @@ Format:
 
 ---
 
+## 2026-12-09 — Custom name for a bank connection
+
+- Files touched: `database/migrations/2026_12_09_222817_add_custom_name_to_plaid_items_table.php`, `app/Models/PlaidItem.php`, `app/Http/Controllers/PlaidController.php`, `app/Http/Controllers/PlaidImportController.php`, `app/Http/Requests/UpdatePlaidItemRequest.php`, `routes/web.php`, `resources/js/pages/{BankConnections,Transactions,PlaidImportReview}.vue`, `resources/js/support/plaidItemLabel.js`, `tests/Feature/PlaidItemCustomNameTest.php`, `docs/ai/{02-backend-laravel,03-frontend-vue,04-database,06-feature-map,08-api-routes,10-ai-change-log}.md`
+- Behavioral impact: On Bank connections, **Add name** / **Rename** stores an optional label (`PUT /plaid/items/{id}`). That name is the title in the connected-banks list and the text on bank pills (Transactions and import review). With no custom name, those places still show the Plaid institution. When the custom name differs, the list and the bank-import sheet also show the institution underneath.
+
 ## 2026-12-02 — Sync two months ago from a split button
 
 - Files touched: `app/Http/Controllers/PlaidImportController.php`, `routes/web.php`, `resources/js/pages/BankConnections.vue`, `resources/js/components/SyncMonthSplitButton.vue`, `tests/Feature/PlaidIntegrationTest.php`, `docs/ai/{02-backend-laravel,03-frontend-vue,06-feature-map,08-api-routes,10-ai-change-log}.md`

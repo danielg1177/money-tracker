@@ -1783,6 +1783,7 @@ import {
   hasPositiveSplitShares,
 } from '../support/equalFamilySplit.js';
 import { allowsExpenseBasisExclusion } from '../support/closeoutMode.js';
+import { plaidItemLabel } from '../support/plaidItemLabel.js';
 
 const { get, post } = useApi();
 const { user } = useAuth();
@@ -2014,8 +2015,7 @@ function formatPlaidCategoryLabel(row) {
 }
 
 function institutionName(row) {
-  const name = row.plaid_item?.institution_name;
-  return name ? String(name) : '';
+  return plaidItemLabel(row.plaid_item);
 }
 
 function merchantDisplayName(row) {
