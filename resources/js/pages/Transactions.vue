@@ -14,7 +14,7 @@
       >
         <button
           type="button"
-          @click="isUserSoftClosed ? handleUndoSoftClose() : handleSoftClose()"
+          @click="isUserSoftClosed ? handleUndoSoftClose() : requestSoftClose()"
           :class="[
             'max-w-[11rem] sm:max-w-none text-right sm:text-left rounded-lg text-xs sm:text-sm font-medium transition-colors px-3 py-2 leading-tight',
             isUserSoftClosed
@@ -1048,6 +1048,15 @@
       @saved="handleBenefitSaved"
       @removed="handleBenefitRemoved"
     />
+
+    <CloseoutExcessSheet
+      :open="excessSheetOpen"
+      :amount="Number(closeoutStatus?.excess_available_to_carry ?? 0)"
+      :family-pooled="isFamilyPooledCloseout(closeoutStatus?.closeout_mode)"
+      @apply="confirmExcessChoice(false)"
+      @pass="confirmExcessChoice(true)"
+      @cancel="excessSheetOpen = false"
+    />
   </div>
 </template>
 
@@ -1063,7 +1072,8 @@ import { closeoutFundName, isCloseoutFundMovement } from '../support/closeoutFun
 import { closeoutFundTypeBarStyle, transactionTypeBarStyle } from '../support/transactionTypeBar.js';
 import { useSelectedMonth } from '../composables/useSelectedMonth';
 import { buildQuickSelectMonths, parseYearMonth } from '../support/yearMonth.js';
-import { allowsExpenseBasisExclusion, normalizeCloseoutMode } from '../support/closeoutMode.js';
+import { allowsExpenseBasisExclusion, isFamilyPooledCloseout, normalizeCloseoutMode } from '../support/closeoutMode.js';
+import CloseoutExcessSheet from '../components/CloseoutExcessSheet.vue';
 
 const router = useRouter();
 const route = useRoute();
@@ -1082,6 +1092,7 @@ const selectedMonthFilter = ref('');
 const customStartDate = ref('');
 const customEndDate = ref('');
 const closeoutStatus = ref(null);
+const excessSheetOpen = ref(false);
 const closedMonths = ref([]);
 const currentUser = ref(null);
 const splitDetailModalTransaction = ref(null);
@@ -2051,9 +2062,29 @@ function openEditForm(transactionId) {
   showForm.value = true;
 }
 
-async function handleSoftClose() {
+function requestSoftClose() {
+  const memberCount = Number(closeoutStatus.value?.family_user_count ?? familyUsers.value.length);
+  const singleMember = memberCount === 1;
+  const available = Number(closeoutStatus.value?.excess_available_to_carry ?? 0);
+  if (singleMember && available > 0.005) {
+    excessSheetOpen.value = true;
+    return;
+  }
+
+  handleSoftClose(false);
+}
+
+async function confirmExcessChoice(carryExcessForward) {
+  excessSheetOpen.value = false;
+  await handleSoftClose(carryExcessForward);
+}
+
+async function handleSoftClose(carryExcessForward = false) {
   try {
-    await post('/closeout/soft-close', currentMonthYear.value);
+    await post('/closeout/soft-close', {
+      ...currentMonthYear.value,
+      carry_excess_forward: carryExcessForward,
+    });
     if (currentMonthYear.value) {
       const status = await post('/closeout/status', currentMonthYear.value);
       closeoutStatus.value = status;

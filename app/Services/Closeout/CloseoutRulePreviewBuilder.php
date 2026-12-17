@@ -13,6 +13,7 @@ class CloseoutRulePreviewBuilder
     public function __construct(
         private CloseoutTotals $totals,
         private CloseoutShortfallCarry $shortfallCarry,
+        private CloseoutExcessCarry $excessCarry,
     ) {}
 
     /**
@@ -28,7 +29,7 @@ class CloseoutRulePreviewBuilder
 
         if ($includeRemainingExclusion) {
             $lines[] = 'Advances marked exclude-from-remaining are excluded from this total; they are settled directly against their target fund at closeout.';
-            $lines[] = 'Every advance is paid by its fund at closeout. Only spending that no fund absorbed, plus any shortfall brought forward, can carry into next month.';
+            $lines[] = 'Every advance is paid by its fund at closeout. Spending that no fund absorbed, plus any shortfall brought forward, can leave a hole for next month. After gross-income rules, a surplus can instead be passed forward as excess from last month.';
         }
 
         return $lines;
@@ -52,6 +53,9 @@ class CloseoutRulePreviewBuilder
                 'gross_taken_from_pool' => 0.0,
                 'shortfall_brought_forward' => 0.0,
                 'shortfall_carried_forward' => 0.0,
+                'excess_brought_forward' => 0.0,
+                'excess_carried_forward' => 0.0,
+                'excess_available_to_carry' => 0.0,
             ],
             'expense_closeout_basis' => [
                 'lines' => $this->expenseCloseoutBasisLines(),
@@ -72,11 +76,13 @@ class CloseoutRulePreviewBuilder
 
     /**
      * Cash left after non-advance expenses and any shortfall brought forward from last month.
+     * Excess from last month is reported separately and is added after gross-income rules.
      * Advances are omitted because closeout settles them against the fund.
      *
      * @return array{
      *     pool: float,
      *     brought_forward: float,
+     *     excess_brought_forward: float,
      *     carried_forward: float,
      *     advances: float,
      *     non_advance_expenses: float
@@ -88,11 +94,13 @@ class CloseoutRulePreviewBuilder
         $nonAdvanceExpenses = $this->totals->nonAdvanceExpensesForPool($user, $year, $month);
         $advances = $this->totals->advanceExpensesForUser($user, $year, $month);
         $broughtForward = $this->shortfallCarry->broughtForwardForUser($user, $year, $month);
+        $excessBroughtForward = $this->excessCarry->broughtForwardForUser($user, $year, $month);
         $pool = round($income - $nonAdvanceExpenses - $broughtForward, 2);
 
         return [
             'pool' => $pool,
             'brought_forward' => round($broughtForward, 2),
+            'excess_brought_forward' => round($excessBroughtForward, 2),
             'carried_forward' => $pool < -0.004 ? round(-$pool, 2) : 0.0,
             'advances' => round($advances, 2),
             'non_advance_expenses' => round($nonAdvanceExpenses, 2),
@@ -302,19 +310,23 @@ class CloseoutRulePreviewBuilder
      *
      * @return array{basis: array<string, float>, expense_closeout_basis: array{lines: list<string>}, rules: array}
      */
-    public function classicPreviewForUser(User $user, int $year, int $month): array
+    public function classicPreviewForUser(User $user, int $year, int $month, bool $carryExcessForward = false): array
     {
         $grossIncome = $this->previewGrossIncome($user, $year, $month);
         $allocationPool = $this->allocationPoolForUser($user, $year, $month);
         $ceiling = max(0.0, $allocationPool['pool']);
+        $excessBroughtForward = $allocationPool['excess_brought_forward'];
 
-        if ($grossIncome <= 0) {
+        if ($grossIncome <= 0 && $excessBroughtForward <= 0.004) {
             $preview = $this->emptyUserPreview();
             $preview['basis']['advances'] = $allocationPool['advances'];
             $preview['basis']['non_advance_expenses'] = $allocationPool['non_advance_expenses'];
             $preview['basis']['gross_taken_from_pool'] = 0.0;
             $preview['basis']['shortfall_brought_forward'] = $allocationPool['brought_forward'];
             $preview['basis']['shortfall_carried_forward'] = $allocationPool['carried_forward'];
+            $preview['basis']['excess_brought_forward'] = $excessBroughtForward;
+            $preview['basis']['excess_carried_forward'] = 0.0;
+            $preview['basis']['excess_available_to_carry'] = 0.0;
             $preview['basis']['total_expenses'] = $allocationPool['non_advance_expenses'];
             $preview['basis']['remaining_after_expenses'] = $allocationPool['pool'];
 
@@ -399,26 +411,33 @@ class CloseoutRulePreviewBuilder
             }
         }
 
-        $remainingBasePool = max(0, $ceiling);
+        $afterGross = round($allocationPool['pool'] - $grossTakenFromPool + $excessBroughtForward, 2);
+        $remainingBasePool = max(0, $afterGross);
         $remainingAvailablePool = $remainingBasePool;
+        $holdExcess = $carryExcessForward && $remainingBasePool > 0.004;
 
         foreach ($remainingRules as $rule) {
-            if ($rule->allocation_type === 'percentage') {
-                $nominalRemainingAllocation = round($remainingBasePool * $rule->amount / 100, 2);
-                $nominalRemainingAllocation = min($nominalRemainingAllocation, $remainingAvailablePool);
-            } else {
-                $nominalRemainingAllocation = min((float) $rule->amount, $remainingAvailablePool);
-            }
+            $nominalRemainingAllocation = 0.0;
+            $appliedRemainingAllocation = 0.0;
 
-            $appliedRemainingAllocation = $this->applyDebtBalanceCap(
-                $rule->destination_type,
-                $rule->destination_id ? (int) $rule->destination_id : null,
-                $nominalRemainingAllocation,
-                $previewDebtBalances,
-            );
+            if (! $holdExcess) {
+                if ($rule->allocation_type === 'percentage') {
+                    $nominalRemainingAllocation = round($remainingBasePool * $rule->amount / 100, 2);
+                    $nominalRemainingAllocation = min($nominalRemainingAllocation, $remainingAvailablePool);
+                } else {
+                    $nominalRemainingAllocation = min((float) $rule->amount, $remainingAvailablePool);
+                }
 
-            if ($appliedRemainingAllocation > 0) {
-                $remainingAvailablePool -= $appliedRemainingAllocation;
+                $appliedRemainingAllocation = $this->applyDebtBalanceCap(
+                    $rule->destination_type,
+                    $rule->destination_id ? (int) $rule->destination_id : null,
+                    $nominalRemainingAllocation,
+                    $previewDebtBalances,
+                );
+
+                if ($appliedRemainingAllocation > 0) {
+                    $remainingAvailablePool -= $appliedRemainingAllocation;
+                }
             }
 
             $this->pushFundRulePreviewResult(
@@ -430,7 +449,9 @@ class CloseoutRulePreviewBuilder
             );
         }
 
-        $rawRemaining = round($allocationPool['pool'] - $grossTakenFromPool, 2);
+        $shortfallCarried = $afterGross < -0.004 ? round(-$afterGross, 2) : 0.0;
+        $excessAvailable = round($remainingBasePool, 2);
+        $excessCarried = $holdExcess ? $excessAvailable : 0.0;
 
         return [
             'basis' => [
@@ -439,12 +460,15 @@ class CloseoutRulePreviewBuilder
                 'expense_basis_exclusions' => round($expenseBasisExclusions, 2),
                 'non_necessity_expenses' => round($expenseBasisExclusions, 2),
                 'gross_allocations_total' => round($grossAllocationsTotal, 2),
-                'remaining_after_expenses' => $rawRemaining,
+                'remaining_after_expenses' => $afterGross,
                 'advances' => $allocationPool['advances'],
                 'non_advance_expenses' => $allocationPool['non_advance_expenses'],
                 'gross_taken_from_pool' => round($grossTakenFromPool, 2),
                 'shortfall_brought_forward' => $allocationPool['brought_forward'],
-                'shortfall_carried_forward' => $allocationPool['carried_forward'],
+                'shortfall_carried_forward' => $shortfallCarried,
+                'excess_brought_forward' => $excessBroughtForward,
+                'excess_carried_forward' => $excessCarried,
+                'excess_available_to_carry' => $excessAvailable,
             ],
             'expense_closeout_basis' => [
                 'lines' => $this->expenseCloseoutBasisLines(),

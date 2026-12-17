@@ -15,22 +15,23 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
         private CloseoutAllocationWriter $allocationWriter,
         private CloseoutTotals $totals,
         private CloseoutShortfallCarry $shortfallCarry,
+        private CloseoutExcessCarry $excessCarry,
     ) {}
 
-    public function preview(Family $family, int $year, int $month): array
+    public function preview(Family $family, int $year, int $month, bool $carryExcessForward = false): array
     {
-        return $this->compute($family, $year, $month, apply: false, actingUser: null);
+        return $this->compute($family, $year, $month, apply: false, actingUser: null, carryExcessForward: $carryExcessForward);
     }
 
-    public function apply(Family $family, User $actingUser, int $year, int $month): void
+    public function apply(Family $family, User $actingUser, int $year, int $month, bool $carryExcessForward = false): void
     {
-        $this->compute($family, $year, $month, apply: true, actingUser: $actingUser);
+        $this->compute($family, $year, $month, apply: true, actingUser: $actingUser, carryExcessForward: $carryExcessForward);
     }
 
     /**
      * @return array{mode: string, family: array<string, mixed>, members: array<string, array<string, mixed>>}
      */
-    private function compute(Family $family, int $year, int $month, bool $apply, ?User $actingUser): array
+    private function compute(Family $family, int $year, int $month, bool $apply, ?User $actingUser, bool $carryExcessForward): array
     {
         $family->loadMissing('users');
 
@@ -41,6 +42,7 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
         $advances = $this->totals->familyAdvanceExpenses($family, $year, $month);
         $necessaryAdvances = $this->totals->familyAdvanceExpenses($family, $year, $month, true);
         $broughtForward = $this->shortfallCarry->broughtForwardForFamily($family, $year, $month);
+        $excessBroughtForward = $this->excessCarry->broughtForwardForFamily($family, $year, $month);
         $nonAdvanceAll = round($allExpenses - $advances, 2);
         $nonAdvanceNecessary = round($necessaryExpenses - $necessaryAdvances, 2);
         $unfundedPool = round($earnedIncome - $nonAdvanceAll - $broughtForward, 2);
@@ -120,19 +122,21 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
             );
         }
 
-        $remainingAfterCharity = round($unfundedPool - $surplusAllocationsTotal, 2);
+        $remainingAfterCharity = round($unfundedPool - $surplusAllocationsTotal + $excessBroughtForward, 2);
         $carriedForward = $remainingAfterCharity < -0.004 ? round(-$remainingAfterCharity, 2) : 0.0;
+        $excessAvailable = round(max(0.0, $remainingAfterCharity), 2);
+        $holdExcess = $carryExcessForward && $excessAvailable > 0.004;
 
         $remainingRuleRows = [];
         $remainingAllocationsTotal = 0.0;
-        $remainingAvailable = max(0.0, $remainingAfterCharity);
-        $remainingBase = max(0.0, $remainingAfterCharity);
+        $remainingAvailable = $holdExcess ? 0.0 : max(0.0, $remainingAfterCharity);
+        $remainingBase = $holdExcess ? 0.0 : max(0.0, $remainingAfterCharity);
 
         foreach ($remainingRules as $rule) {
             $nominal = 0.0;
             $applied = 0.0;
 
-            if ($remainingAfterCharity > 0) {
+            if (! $holdExcess && $remainingAfterCharity > 0) {
                 if ($rule->allocation_type === 'percentage') {
                     $nominal = round($remainingBase * (float) $rule->amount / 100, 2);
                     $applied = min($nominal, $remainingAvailable);
@@ -182,7 +186,9 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
             );
         }
 
-        $leftover = round(max(0.0, $remainingAfterCharity) - $remainingAllocationsTotal, 2);
+        $leftover = $holdExcess
+            ? 0.0
+            : round(max(0.0, $remainingAfterCharity) - $remainingAllocationsTotal, 2);
         if ($leftover < 0) {
             $leftover = 0.0;
         }
@@ -215,6 +221,9 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
                     'advances' => $advances,
                     'shortfall_brought_forward' => $broughtForward,
                     'shortfall_carried_forward' => $carriedForward,
+                    'excess_brought_forward' => round($excessBroughtForward, 2),
+                    'excess_carried_forward' => $holdExcess ? $excessAvailable : 0.0,
+                    'excess_available_to_carry' => $excessAvailable,
                     'charity_base' => $charityBase,
                     'surplus_allocations_total' => round($surplusAllocationsTotal, 2),
                     'remaining_after_charity' => $remainingAfterCharity,
@@ -232,6 +241,14 @@ class FamilyPooledCloseoutEngine implements CloseoutEngine
                 CloseoutMode::FamilyPooled,
                 $carriedForward,
                 $broughtForward,
+                [],
+            ),
+            'excess' => $this->excessCarry->snapshot(
+                CloseoutMode::FamilyPooled,
+                $holdExcess ? $excessAvailable : 0.0,
+                $excessBroughtForward,
+                $excessAvailable,
+                $carryExcessForward,
                 [],
             ),
         ];

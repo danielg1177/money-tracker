@@ -13,20 +13,30 @@ class ClassicCloseoutEngine implements CloseoutEngine
         private CloseoutAllocationWriter $allocationWriter,
         private CloseoutTotals $totals,
         private CloseoutShortfallCarry $shortfallCarry,
+        private CloseoutExcessCarry $excessCarry,
     ) {}
 
-    public function preview(Family $family, int $year, int $month): array
+    public function preview(Family $family, int $year, int $month, bool $carryExcessForward = false): array
     {
         $family->loadMissing('users');
 
         $members = [];
         $memberShortfalls = [];
+        $memberExcess = [];
         $broughtForward = 0.0;
+        $excessBroughtForward = 0.0;
+        $excessAvailable = 0.0;
+        $excessCarried = 0.0;
         foreach ($family->users as $user) {
-            $preview = $this->previewBuilder->classicPreviewForUser($user, $year, $month);
-            $members[(string) $user->id] = $preview;
-            $memberShortfalls[(string) $user->id] = round((float) ($preview['basis']['shortfall_carried_forward'] ?? 0), 2);
+            $preview = $this->previewBuilder->classicPreviewForUser($user, $year, $month, $carryExcessForward);
+            $userKey = (string) $user->id;
+            $members[$userKey] = $preview;
+            $memberShortfalls[$userKey] = round((float) ($preview['basis']['shortfall_carried_forward'] ?? 0), 2);
+            $memberExcess[$userKey] = round((float) ($preview['basis']['excess_carried_forward'] ?? 0), 2);
             $broughtForward += (float) ($preview['basis']['shortfall_brought_forward'] ?? 0);
+            $excessBroughtForward += (float) ($preview['basis']['excess_brought_forward'] ?? 0);
+            $excessAvailable += (float) ($preview['basis']['excess_available_to_carry'] ?? 0);
+            $excessCarried += (float) ($preview['basis']['excess_carried_forward'] ?? 0);
         }
 
         return [
@@ -39,25 +49,36 @@ class ClassicCloseoutEngine implements CloseoutEngine
                 $broughtForward,
                 $memberShortfalls,
             ),
+            'excess' => $this->excessCarry->snapshot(
+                CloseoutMode::Classic,
+                $excessCarried,
+                $excessBroughtForward,
+                $excessAvailable,
+                $carryExcessForward,
+                $memberExcess,
+            ),
         ];
     }
 
-    public function apply(Family $family, User $actingUser, int $year, int $month): void
+    public function apply(Family $family, User $actingUser, int $year, int $month, bool $carryExcessForward = false): void
     {
         $family->loadMissing('users');
 
         foreach ($family->users as $user) {
-            $this->applyUserRules($user, $year, $month);
+            $this->applyUserRules($user, $year, $month, $carryExcessForward);
         }
     }
 
-    private function applyUserRules(User $user, int $year, int $month): void
+    private function applyUserRules(User $user, int $year, int $month, bool $carryExcessForward): void
     {
         $grossIncome = $this->previewBuilder->applyGrossIncome($user, $year, $month);
         $allocationPool = $this->previewBuilder->allocationPoolForUser($user, $year, $month);
         $ceiling = max(0.0, $allocationPool['pool']);
+        $grossTaken = 0.0;
 
         if ($grossIncome <= 0 || $ceiling <= 0) {
+            $this->applyRemainingRules($user, $year, $month, $allocationPool, $grossTaken, $carryExcessForward);
+
             return;
         }
 
@@ -65,13 +86,6 @@ class ClassicCloseoutEngine implements CloseoutEngine
             ->where('user_id', $user->id)
             ->where('is_active', true)
             ->where('allocation_base', '!=', 'remaining')
-            ->orderBy('order')
-            ->get();
-
-        $remainingRules = FundRule::query()
-            ->where('user_id', $user->id)
-            ->where('is_active', true)
-            ->where('allocation_base', 'remaining')
             ->orderBy('order')
             ->get();
 
@@ -102,40 +116,60 @@ class ClassicCloseoutEngine implements CloseoutEngine
                 $ceiling = round($ceiling + $unspentCeiling, 2);
             }
             $grossRemaining -= $actualAllocated;
+            $grossTaken += $actualAllocated;
 
             if ($grossRemaining <= 0) {
                 break;
             }
         }
 
-        $remainingBasePool = $ceiling;
+        $this->applyRemainingRules($user, $year, $month, $allocationPool, $grossTaken, $carryExcessForward);
+    }
+
+    /**
+     * @param  array{pool: float, excess_brought_forward: float}  $allocationPool
+     */
+    private function applyRemainingRules(User $user, int $year, int $month, array $allocationPool, float $grossTaken, bool $carryExcessForward): void
+    {
+        $afterGross = round($allocationPool['pool'] - $grossTaken + $allocationPool['excess_brought_forward'], 2);
+        $remainingBasePool = max(0.0, $afterGross);
+
+        if ($carryExcessForward || $remainingBasePool <= 0) {
+            return;
+        }
+
+        $remainingRules = FundRule::query()
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->where('allocation_base', 'remaining')
+            ->orderBy('order')
+            ->get();
+
         $remainingAvailablePool = $remainingBasePool;
 
-        if ($remainingAvailablePool > 0) {
-            foreach ($remainingRules as $rule) {
-                if ($rule->allocation_type === 'percentage') {
-                    $projectedAmount = round($remainingBasePool * $rule->amount / 100, 2);
-                    $allocate = min($projectedAmount, $remainingAvailablePool);
-                } else {
-                    $allocate = min((float) $rule->amount, $remainingAvailablePool);
-                }
+        foreach ($remainingRules as $rule) {
+            if ($rule->allocation_type === 'percentage') {
+                $projectedAmount = round($remainingBasePool * $rule->amount / 100, 2);
+                $allocate = min($projectedAmount, $remainingAvailablePool);
+            } else {
+                $allocate = min((float) $rule->amount, $remainingAvailablePool);
+            }
 
-                if ($allocate <= 0) {
-                    continue;
-                }
+            if ($allocate <= 0) {
+                continue;
+            }
 
-                $actualAllocated = $this->allocationWriter->apply(
-                    $this->commandFromFundRule($rule),
-                    $user,
-                    $year,
-                    $month,
-                    $allocate,
-                );
-                $remainingAvailablePool -= $actualAllocated;
+            $actualAllocated = $this->allocationWriter->apply(
+                $this->commandFromFundRule($rule),
+                $user,
+                $year,
+                $month,
+                $allocate,
+            );
+            $remainingAvailablePool -= $actualAllocated;
 
-                if ($remainingAvailablePool <= 0) {
-                    break;
-                }
+            if ($remainingAvailablePool <= 0) {
+                break;
             }
         }
     }

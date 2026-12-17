@@ -36,7 +36,7 @@ class MonthCloseoutService
      *
      * @throws InvalidArgumentException If user already has a soft close or a hard close exists
      */
-    public function softClose(User $user, int $year, int $month): array
+    public function softClose(User $user, int $year, int $month, bool $carryExcessForward = false): array
     {
         $existingSoftClose = MonthSoftClose::query()
             ->where('family_id', $user->family_id)
@@ -70,7 +70,7 @@ class MonthCloseoutService
         $autoHardClose = null;
         $familyUserCount = $user->family->users()->count();
         if ($familyUserCount === 1) {
-            $autoHardClose = $this->hardClose($user->family, $user, $year, $month);
+            $autoHardClose = $this->hardClose($user->family, $user, $year, $month, $carryExcessForward);
         }
 
         return [
@@ -144,7 +144,9 @@ class MonthCloseoutService
      *   soft_closes: Collection,
      *   hard_close: MonthHardClose|null,
      *   all_soft_closed: bool,
-     *   family_user_count: int
+     *   family_user_count: int,
+     *   closeout_mode: string,
+     *   excess_available_to_carry: float
      * }
      */
     public function getMonthStatus(Family $family, int $year, int $month): array
@@ -171,7 +173,22 @@ class MonthCloseoutService
             'hard_close' => $hardClose,
             'all_soft_closed' => $allSoftClosed,
             'family_user_count' => $familyUserCount,
+            'closeout_mode' => CloseoutMode::normalize($family->closeout_mode),
+            'excess_available_to_carry' => $hardClose
+                ? 0.0
+                : $this->excessAvailableToCarry($family, $year, $month),
         ];
+    }
+
+    /**
+     * Positive amount a hard close can pass to next month instead of applying later closeout rules.
+     */
+    public function excessAvailableToCarry(Family $family, int $year, int $month): float
+    {
+        $family->loadMissing('users');
+        $preview = $this->closeoutEngineResolver->for($family)->preview($family, $year, $month);
+
+        return round((float) ($preview['excess']['available'] ?? 0), 2);
     }
 
     /**
@@ -205,7 +222,7 @@ class MonthCloseoutService
      *
      * @throws InvalidArgumentException If not all members have soft-closed or month already hard-closed
      */
-    public function hardClose(Family $family, User $closingUser, int $year, int $month): MonthHardClose
+    public function hardClose(Family $family, User $closingUser, int $year, int $month, bool $carryExcessForward = false): MonthHardClose
     {
         if (! $this->allMembersSoftClosed($family, $year, $month)) {
             throw new InvalidArgumentException('Not all family members have soft-closed this month.');
@@ -215,12 +232,12 @@ class MonthCloseoutService
             throw new InvalidArgumentException('Month is already hard-closed.');
         }
 
-        return DB::transaction(function () use ($family, $closingUser, $year, $month) {
+        return DB::transaction(function () use ($family, $closingUser, $year, $month, $carryExcessForward) {
             $family->loadMissing('users');
             $engine = $this->closeoutEngineResolver->for($family);
             $settingsSnapshot = $this->closeoutEngineResolver->settingsSnapshot($family);
-            $resultsSnapshot = $engine->preview($family, $year, $month);
-            $engine->apply($family, $closingUser, $year, $month);
+            $resultsSnapshot = $engine->preview($family, $year, $month, $carryExcessForward);
+            $engine->apply($family, $closingUser, $year, $month, $carryExcessForward);
 
             foreach ($family->users as $user) {
                 $this->applyFundAdvances($user, sprintf('%04d-%02d', $year, $month), $year, $month);

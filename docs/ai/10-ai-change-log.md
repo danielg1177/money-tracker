@@ -11,6 +11,11 @@ Format:
 
 ---
 
+## 2026-12-17 — Pass closeout excess to the next month
+
+- Files touched: `app/Services/Closeout/{CloseoutExcessCarry,CloseoutEngine,CloseoutRulePreviewBuilder,ClassicCloseoutEngine,FamilyPooledCloseoutEngine}.php`, `app/Services/MonthCloseoutService.php`, `app/Http/Controllers/{MonthCloseoutController,MonthSummaryController}.php`, `resources/js/components/CloseoutExcessSheet.vue`, `resources/js/pages/{MonthSummary,Transactions,Dashboard}.vue`, `tests/Feature/CloseoutExcessCarryTest.php`, `docs/ai/{01-architecture,02-backend-laravel,03-frontend-vue,04-database,06-feature-map,07-workflows,08-api-routes,09-known-decisions,10-ai-change-log}.md`
+- Behavioral impact: Hard close can pass the money after charity (family pooled) or after gross-income rules (classic) to the next month instead of applying the later closeout rules. Charity and gross-income rules still allocate. Next month adds that excess after charity or gross-income rules, so it is not tithed again. The default close still applies the rules. Month Summary, Dashboard hard close, and single-member Close Out ask when there is a positive amount to pass. A shortfall still carries when the month is short. Undo drops the excess for later open months.
+
 ## 2026-12-09 — Custom name for a bank connection
 
 - Files touched: `database/migrations/2026_12_09_222817_add_custom_name_to_plaid_items_table.php`, `app/Models/PlaidItem.php`, `app/Http/Controllers/PlaidController.php`, `app/Http/Controllers/PlaidImportController.php`, `app/Http/Requests/UpdatePlaidItemRequest.php`, `routes/web.php`, `resources/js/pages/{BankConnections,Transactions,PlaidImportReview}.vue`, `resources/js/support/plaidItemLabel.js`, `tests/Feature/PlaidItemCustomNameTest.php`, `docs/ai/{02-backend-laravel,03-frontend-vue,04-database,06-feature-map,08-api-routes,10-ai-change-log}.md`

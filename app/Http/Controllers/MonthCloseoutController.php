@@ -34,6 +34,7 @@ class MonthCloseoutController extends Controller
         $request->validate([
             'year' => 'required|integer',
             'month' => 'required|integer|min:1|max:12',
+            'carry_excess_forward' => ['sometimes', 'boolean'],
         ]);
 
         $user = auth()->user();
@@ -42,7 +43,12 @@ class MonthCloseoutController extends Controller
         }
 
         try {
-            $result = $this->closeoutService->softClose($user, (int) $request->year, (int) $request->month);
+            $result = $this->closeoutService->softClose(
+                $user,
+                (int) $request->year,
+                (int) $request->month,
+                $request->boolean('carry_excess_forward'),
+            );
 
             $response = [
                 'message' => 'Month soft-closed successfully',
@@ -87,6 +93,7 @@ class MonthCloseoutController extends Controller
         $request->validate([
             'year' => 'required|integer',
             'month' => 'required|integer|min:1|max:12',
+            'carry_excess_forward' => ['sometimes', 'boolean'],
         ]);
 
         $user = auth()->user();
@@ -99,7 +106,13 @@ class MonthCloseoutController extends Controller
         }
 
         try {
-            $hardClose = $this->closeoutService->hardClose($user->family, $user, (int) $request->year, (int) $request->month);
+            $hardClose = $this->closeoutService->hardClose(
+                $user->family,
+                $user,
+                (int) $request->year,
+                (int) $request->month,
+                $request->boolean('carry_excess_forward'),
+            );
 
             return response()->json([
                 'message' => 'Month hard-closed successfully',

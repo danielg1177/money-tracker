@@ -79,6 +79,7 @@ class MonthSummaryController extends Controller
                 'mode' => $closeoutResolved['mode'],
                 'source' => $closeoutResolved['source'],
                 'family' => $closeoutResolved['computation']['family'] ?? null,
+                'excess' => $closeoutResolved['computation']['excess'] ?? null,
             ],
             'fund_advance_transactions' => $this->getFundAdvanceTransactions($user, $year, $month),
             'fund_movements' => $fundMovements,

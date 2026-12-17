@@ -245,7 +245,7 @@ Unique key: `category_id` + `user_id` (one default row per user/category pair).
 | `closed_by_user_id` | bigint FK nullable | → `users.id` |
 | `closeout_mode` | varchar(32) nullable | `classic` \| `family_pooled` as of the hard close |
 | `settings_snapshot` | json nullable | `version` (currently 1), family mode, family rules, each user’s personal rules as they were |
-| `results_snapshot` | json nullable | bases, per-rule actuals, member weights/shares/pools |
+| `results_snapshot` | json nullable | bases, per-rule actuals, member weights/shares/pools, `shortfall`, `excess` (`amount`, `brought_forward`, `available`, `carried`, `members`) |
 | `timestamps` | | |
 
 ### `debts`

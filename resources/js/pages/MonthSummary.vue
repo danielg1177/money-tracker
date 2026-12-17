@@ -6,6 +6,7 @@ import { useSelectedMonth } from '../composables/useSelectedMonth';
 import { categoryRowTypeBarStyle } from '../support/transactionTypeBar.js';
 import { buildQuickSelectMonths, monthNames, parseYearMonth } from '../support/yearMonth.js';
 import { isFamilyPooledCloseout as closeoutModeIsFamilyPooled } from '../support/closeoutMode.js';
+import CloseoutExcessSheet from '../components/CloseoutExcessSheet.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -15,6 +16,8 @@ const { selectedMonth, setSelectedMonth } = useSelectedMonth();
 const summary = ref(null);
 const currentUser = ref(null);
 const isClosing = ref(false);
+const excessSheetOpen = ref(false);
+const excessSheetAction = ref('hard');
 const selectedMonthFilter = ref(parseYearMonth(route.params.yearMonth) || selectedMonth.value);
 
 const currentYear = computed(() => Number.parseInt(String(selectedMonthFilter.value).split('-')[0] || '0', 10));
@@ -203,10 +206,25 @@ const canUndoHardClose = computed(() => {
 });
 
 // Closeout functions
-async function handleSoftClose() {
+function requestSoftClose() {
+  const singleMember = Number(summary.value?.close_status?.family_user_count ?? 0) === 1;
+  if (singleMember && excessAvailableToCarry.value > 0.005) {
+    excessSheetAction.value = 'soft';
+    excessSheetOpen.value = true;
+    return;
+  }
+
+  handleSoftClose(false);
+}
+
+async function handleSoftClose(carryExcessForward = false) {
   try {
     isClosing.value = true;
-    await post('/closeout/soft-close', { year: currentYear.value, month: currentMonth.value });
+    await post('/closeout/soft-close', {
+      year: currentYear.value,
+      month: currentMonth.value,
+      carry_excess_forward: carryExcessForward,
+    });
     await loadSummaryForSelectedMonth();
   } catch (err) {
     console.error('Failed to soft close:', err);
@@ -227,16 +245,40 @@ async function handleUndoSoftClose() {
   }
 }
 
-async function handleHardClose() {
+function requestHardClose() {
+  if (excessAvailableToCarry.value > 0.005) {
+    excessSheetAction.value = 'hard';
+    excessSheetOpen.value = true;
+    return;
+  }
+
+  handleHardClose(false);
+}
+
+async function handleHardClose(carryExcessForward = false) {
   try {
     isClosing.value = true;
-    await post('/closeout/hard-close', { year: currentYear.value, month: currentMonth.value });
+    await post('/closeout/hard-close', {
+      year: currentYear.value,
+      month: currentMonth.value,
+      carry_excess_forward: carryExcessForward,
+    });
     await loadSummaryForSelectedMonth();
   } catch (err) {
     console.error('Failed to hard close:', err);
   } finally {
     isClosing.value = false;
   }
+}
+
+async function confirmExcessChoice(carryExcessForward) {
+  excessSheetOpen.value = false;
+  if (excessSheetAction.value === 'soft') {
+    await handleSoftClose(carryExcessForward);
+    return;
+  }
+
+  await handleHardClose(carryExcessForward);
 }
 
 async function handleUndoHardClose() {
@@ -468,11 +510,17 @@ const hasViewerIncome = computed(() => Number(summary.value?.rule_preview?.basis
 const hasFamilyCloseoutIncome = computed(() => Number(familyCloseout.value?.basis?.earned_income ?? 0) > 0);
 const classicShortfallBroughtForward = computed(() => Number(rulePreviewBasis.value?.shortfall_brought_forward ?? 0));
 const classicShortfallCarriedForward = computed(() => Number(rulePreviewBasis.value?.shortfall_carried_forward ?? 0));
+const classicExcessBroughtForward = computed(() => Number(rulePreviewBasis.value?.excess_brought_forward ?? 0));
+const classicExcessCarriedForward = computed(() => Number(rulePreviewBasis.value?.excess_carried_forward ?? 0));
+const excessAvailableToCarry = computed(() => Number(closeoutPreview.value?.excess?.available ?? 0));
+const familyExcessBroughtForward = computed(() => Number(familyCloseout.value?.basis?.excess_brought_forward ?? 0));
+const familyExcessCarriedForward = computed(() => Number(familyCloseout.value?.basis?.excess_carried_forward ?? 0));
 const showClassicNoIncome = computed(() =>
   !isFamilyPooledCloseout.value
   && !hasViewerIncome.value
   && classicShortfallBroughtForward.value <= 0.005
-  && classicShortfallCarriedForward.value <= 0.005,
+  && classicShortfallCarriedForward.value <= 0.005
+  && classicExcessBroughtForward.value <= 0.005,
 );
 
 const expenseBasisExclusions = computed(() => Number(
@@ -734,7 +782,7 @@ function movementTypeLabel(type) {
         <button
           v-if="canHardClose"
           type="button"
-          @click="handleHardClose"
+          @click="requestHardClose"
           :disabled="isClosing"
           class="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg font-medium transition-colors disabled:opacity-50"
           title="Hard close month for all family members"
@@ -754,7 +802,7 @@ function movementTypeLabel(type) {
         <button
           v-else-if="canSoftClose"
           type="button"
-          @click="handleSoftClose"
+          @click="requestSoftClose"
           :disabled="isClosing"
           class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-colors disabled:opacity-50"
           title="Close out this month for yourself"
@@ -1245,14 +1293,23 @@ function movementTypeLabel(type) {
             <div v-if="Number(familyCloseout.basis.shortfall_brought_forward || 0) > 0.005">
               Shortfall brought forward: <span class="text-amber-300 tabular-nums">{{ formatCurrency(familyCloseout.basis.shortfall_brought_forward) }}</span>
             </div>
+            <div v-if="familyExcessBroughtForward > 0.005">
+              Excess from last month: <span class="text-sky-300 tabular-nums">{{ formatCurrency(familyExcessBroughtForward) }}</span>
+            </div>
             <div>Charity base: <span class="text-gray-200 tabular-nums">{{ formatCurrency(familyCloseout.basis.charity_base) }}</span> <span class="text-gray-600">(income − necessities − shortfall brought forward)</span></div>
             <div>Surplus allocated: <span class="text-gray-200 tabular-nums">{{ formatCurrency(familyCloseout.basis.surplus_allocations_total) }}</span></div>
-            <div>Remaining after charity: <span class="tabular-nums font-medium" :class="familyCloseout.basis.remaining_after_charity < 0 ? 'text-amber-300' : 'text-gray-200'">{{ formatCurrency(familyCloseout.basis.remaining_after_charity) }}</span> <span class="text-gray-600">(income − non-advance expenses − shortfall brought forward − surplus)</span></div>
+            <div>Remaining after charity: <span class="tabular-nums font-medium" :class="familyCloseout.basis.remaining_after_charity < 0 ? 'text-amber-300' : 'text-gray-200'">{{ formatCurrency(familyCloseout.basis.remaining_after_charity) }}</span> <span class="text-gray-600">(income − non-advance expenses − shortfall brought forward − surplus + excess from last month)</span></div>
             <div>After-charity allocated: <span class="text-gray-200 tabular-nums">{{ formatCurrency(familyCloseout.basis.remaining_allocations_total) }}</span></div>
             <div>Leftover to split: <span class="text-gray-200 tabular-nums">{{ formatCurrency(familyCloseout.basis.leftover) }}</span></div>
             <div v-if="Number(familyCloseout.basis.shortfall_carried_forward || 0) > 0.005">
               Shortfall carried to next month: <span class="text-amber-300 tabular-nums font-medium">{{ formatCurrency(familyCloseout.basis.shortfall_carried_forward) }}</span>
             </div>
+            <div v-if="familyExcessCarriedForward > 0.005">
+              Excess passed to next month: <span class="text-sky-300 tabular-nums font-medium">{{ formatCurrency(familyExcessCarriedForward) }}</span>
+            </div>
+            <p v-if="!isHardClosed && excessAvailableToCarry > 0.005" class="text-gray-500 leading-relaxed">
+              Hard close can apply your closeout rules to the remaining after charity, or pass that amount to next month.
+            </p>
           </div>
 
           <div v-if="familyCloseout.surplus_rules?.length" class="mb-4 space-y-2">
@@ -1357,7 +1414,7 @@ function movementTypeLabel(type) {
             </p>
             <p v-else class="mt-2 text-xs text-gray-500 leading-relaxed">
               <span class="text-gray-300">Remaining</span>
-              is gross income, minus any shortfall brought forward, minus
+              is gross income, minus any shortfall brought forward, plus any excess from last month, minus
               <span class="text-gray-300">Expenses</span>,
               minus
               <span class="text-gray-300">Gross-base rules</span>.
@@ -1378,6 +1435,8 @@ function movementTypeLabel(type) {
             <div v-else class="flex flex-wrap items-center gap-x-1 gap-y-1">
               <span v-if="classicShortfallBroughtForward > 0.005">Shortfall brought forward: <span class="text-amber-300 tabular-nums">{{ formatCurrency(classicShortfallBroughtForward) }}</span></span>
               <span v-if="classicShortfallBroughtForward > 0.005" class="text-gray-600" aria-hidden="true">|</span>
+              <span v-if="classicExcessBroughtForward > 0.005">Excess from last month: <span class="text-sky-300 tabular-nums">{{ formatCurrency(classicExcessBroughtForward) }}</span></span>
+              <span v-if="classicExcessBroughtForward > 0.005" class="text-gray-600" aria-hidden="true">|</span>
               <span>Gross Income: <span class="text-gray-200 tabular-nums">{{ formatCurrency(summary.rule_preview.basis.gross_income) }}</span></span>
               <span class="text-gray-600" aria-hidden="true">|</span>
               <span>Expenses: <span class="text-gray-200 tabular-nums">{{ formatCurrency(classicUnfundedExpenses) }}</span></span>
@@ -1398,7 +1457,17 @@ function movementTypeLabel(type) {
                 <span class="text-gray-600" aria-hidden="true">|</span>
                 <span>Carried to next month: <span class="text-amber-300 tabular-nums">{{ formatCurrency(classicShortfallCarriedForward) }}</span></span>
               </template>
+              <template v-if="classicExcessCarriedForward > 0.005">
+                <span class="text-gray-600" aria-hidden="true">|</span>
+                <span>Excess passed to next month: <span class="text-sky-300 tabular-nums">{{ formatCurrency(classicExcessCarriedForward) }}</span></span>
+              </template>
             </div>
+            <p
+              v-if="!isFamilyPooledCloseout && !isHardClosed && excessAvailableToCarry > 0.005"
+              class="mt-2 text-xs text-gray-500 leading-relaxed"
+            >
+              Hard close can apply your remaining closeout rules to this remaining amount, or pass it to next month.
+            </p>
           </div>
 
           <!-- Rules list -->
@@ -1793,5 +1862,15 @@ function movementTypeLabel(type) {
         </div>
       </Teleport>
     </div>
+
+    <CloseoutExcessSheet
+      :open="excessSheetOpen"
+      :amount="excessAvailableToCarry"
+      :busy="isClosing"
+      :family-pooled="isFamilyPooledCloseout"
+      @apply="confirmExcessChoice(false)"
+      @pass="confirmExcessChoice(true)"
+      @cancel="excessSheetOpen = false"
+    />
   </div>
 </template>

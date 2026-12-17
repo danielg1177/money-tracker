@@ -195,7 +195,7 @@
             <button
               type="button"
               class="w-full px-3 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition-colors"
-              @click="handleHardClose"
+              @click="requestHardClose"
             >
               Hard close month
             </button>
@@ -338,6 +338,16 @@
         </div>
       </div>
     </Transition>
+
+    <CloseoutExcessSheet
+      :open="excessSheetOpen"
+      :amount="Number(closeoutStatus?.excess_available_to_carry ?? 0)"
+      :busy="hardClosing"
+      :family-pooled="isFamilyPooledCloseout(closeoutStatus?.closeout_mode)"
+      @apply="confirmExcessChoice(false)"
+      @pass="confirmExcessChoice(true)"
+      @cancel="excessSheetOpen = false"
+    />
   </div>
 </template>
 
@@ -348,6 +358,8 @@ import { useApi } from '../composables/useApi';
 import { debtPaymentCategoryLine } from '../support/debtPaymentLabel.js';
 import { isCloseoutFundMovement } from '../support/closeoutFundMovement.js';
 import { mobileDecimalNumberAttrs } from '../support/mobileNumericInputAttrs.js';
+import { isFamilyPooledCloseout } from '../support/closeoutMode.js';
+import CloseoutExcessSheet from '../components/CloseoutExcessSheet.vue';
 
 const { user } = useAuth();
 const { get, post, put, loading, error } = useApi();
@@ -359,6 +371,8 @@ const splitDebtSummary = ref([]);
 const selectedSplitItem = ref(null);
 const familyUsers = ref([]);
 const closeoutStatus = ref(null);
+const excessSheetOpen = ref(false);
+const hardClosing = ref(false);
 const monthlyTotals = ref({ total_income: 0, total_expenses: 0 });
 const bankBalance = ref(null);
 const bankBalanceEdit = ref(false);
@@ -538,20 +552,42 @@ async function load() {
   }
 }
 
-async function handleHardClose() {
+function requestHardClose() {
   if (!closeoutYearMonth.value) {
+    return;
+  }
+  if (Number(closeoutStatus.value?.excess_available_to_carry ?? 0) > 0.005) {
+    excessSheetOpen.value = true;
     return;
   }
   if (!confirm('Are you sure? This will apply all closeout rules and cannot be undone.')) {
     return;
   }
+  handleHardClose(false);
+}
+
+async function confirmExcessChoice(carryExcessForward) {
+  excessSheetOpen.value = false;
+  await handleHardClose(carryExcessForward);
+}
+
+async function handleHardClose(carryExcessForward = false) {
+  if (!closeoutYearMonth.value || hardClosing.value) {
+    return;
+  }
+  hardClosing.value = true;
   try {
-    await post('/closeout/hard-close', closeoutYearMonth.value);
+    await post('/closeout/hard-close', {
+      ...closeoutYearMonth.value,
+      carry_excess_forward: carryExcessForward,
+    });
     const status = await post('/closeout/status', closeoutYearMonth.value);
     closeoutStatus.value = status;
     await load();
   } catch (err) {
     console.error('Failed to hard close month:', err);
+  } finally {
+    hardClosing.value = false;
   }
 }
 
